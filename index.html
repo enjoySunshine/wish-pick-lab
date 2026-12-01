@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="zh">
+	<head>
+		<title>Wish Pick Lab — 巡逻 / 回血</title>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, user-scalable=no, minimum-scale=1.0, maximum-scale=1.0">
+		<style>
+			html, body {
+				margin: 0;
+				padding: 0;
+				background-color: #111111;
+				color: #ffffff;
+				overflow: hidden;
+				font-family: 'Jura', 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+			}
+
+			#rows {
+				position: absolute;
+				top: 4vh;
+				left: 50%;
+				transform: translateX(-50%);
+				display: flex;
+				flex-direction: column;
+				gap: 8px;
+				text-align: center;
+				white-space: nowrap;
+			}
+
+			#rows .row {
+				font-size: clamp(16px, 2.4vw, 26px);
+				line-height: 1.2;
+				letter-spacing: 0.08em;
+			}
+
+			#rows .row.patrol {
+				color: #e8e8e8;
+			}
+
+			#rows .row.rest {
+				color: #7ec8ff;
+			}
+		</style>
+	</head>
+<body>
+
+	<div id="rows"></div>
+
+	<script src="build/yuka.js"></script>
+
+	<script>
+
+		( function () {
+
+			'use strict';
+
+			// 两名守卫，每人身上挂同一对愿望。先挂巡逻，后挂回血。
+
+			const PATROL = 'patrol';
+			const REST = 'rest';
+
+			const WORD = new Map();
+			WORD.set( PATROL, '巡逻' );
+			WORD.set( REST, '回血' );
+
+			// 四组意愿与性格倍率，按显示顺序：
+			// [ 巡逻意愿, 回血意愿, 巡逻倍率, 回血倍率 ]
+			//
+			// 1: 0.5 / 0.5，倍率 1 / 1    -> 两边一样高（平手）
+			// 2: 0.8 / 0.2，倍率 1 / 1
+			// 3: 0.2 / 0.9，倍率 1 / 1
+			// 4: 0.4 * 2 / 0.5 * 1        -> 0.8 / 0.5
+			const PAIRINGS = [
+				[ 0.5, 0.5, 1, 1 ],
+				[ 0.8, 0.2, 1, 1 ],
+				[ 0.2, 0.9, 1, 1 ],
+				[ 0.4, 0.5, 2, 1 ]
+			];
+
+			class WishEvaluator extends YUKA.GoalEvaluator {
+
+				constructor( wish, desirability, characterBias ) {
+
+					super( characterBias );
+
+					this.wish = wish;
+					this.desirability = desirability;
+
+				}
+
+				calculateDesirability() {
+
+					return this.desirability;
+
+				}
+
+				setGoal( owner ) {
+
+					owner.chosenWish = this.wish;
+
+				}
+
+			}
+
+			function buildBrain( owner, pairing ) {
+
+				const brain = new YUKA.Think( owner );
+
+				// 先挂巡逻
+
+				brain.addEvaluator( new WishEvaluator( PATROL, pairing[ 0 ], pairing[ 2 ] ) );
+
+				// 后挂回血
+
+				brain.addEvaluator( new WishEvaluator( REST, pairing[ 1 ], pairing[ 3 ] ) );
+
+				return brain;
+
+			}
+
+			// 另一名守卫：意愿和倍率不变，只在两边一样高时认先挂上的那个。
+			// 它只在严格更高时才换掉当前选中项。
+
+			class FirstWishThink extends YUKA.Think {
+
+				arbitrate() {
+
+					let bestScore = - Infinity;
+					let bestEvaluator = null;
+
+					for ( let i = 0, l = this.evaluators.length; i < l; i ++ ) {
+
+						const evaluator = this.evaluators[ i ];
+						const score = evaluator.calculateDesirability( this.owner ) * evaluator.characterBias;
+
+						if ( score > bestScore ) {
+
+							bestScore = score;
+							bestEvaluator = evaluator;
+
+						}
+
+					}
+
+					if ( bestEvaluator !== null ) {
+
+						bestEvaluator.setGoal( this.owner );
+
+					}
+
+					return this;
+
+				}
+
+			}
+
+			// 现在这名守卫：直接用库里的 Think#arbitrate()。
+			// 它用 ">=" 遍历，两边一样高时认后挂上的那个，所以平手去回血。
+
+			function chooseCurrentGuard( pairing ) {
+
+				const guard = new YUKA.GameEntity();
+				guard.chosenWish = null;
+
+				buildBrain( guard, pairing ).arbitrate();
+
+				return guard.chosenWish;
+
+			}
+
+			// 另一名守卫：同样的两组愿望，平手时认先挂上的巡逻。
+
+			function chooseFirstGuard( pairing ) {
+
+				const guard = new YUKA.GameEntity();
+				guard.chosenWish = null;
+
+				const brain = new FirstWishThink( guard );
+
+				// 与 buildBrain 相同的挂载顺序：巡逻先，回血后
+
+				brain.addEvaluator( new WishEvaluator( PATROL, pairing[ 0 ], pairing[ 2 ] ) );
+				brain.addEvaluator( new WishEvaluator( REST, pairing[ 1 ], pairing[ 3 ] ) );
+
+				brain.arbitrate();
+
+				return guard.chosenWish;
+
+			}
+
+			function collectRows() {
+
+				const rows = new Array();
+
+				const picks = PAIRINGS.map( chooseCurrentGuard )
+					.concat( PAIRINGS.map( chooseFirstGuard ) );
+
+				for ( let i = 0; i < picks.length; i ++ ) {
+
+					// 一个愿望都没有时选不出来；那种结果不成行。
+
+					const word = WORD.get( picks[ i ] );
+					if ( word !== undefined ) rows.push( word );
+
+				}
+
+				return rows;
+
+			}
+
+			function renderRows( words ) {
+
+				const container = document.getElementById( 'rows' );
+
+				for ( let i = 0; i < words.length; i ++ ) {
+
+					const row = document.createElement( 'div' );
+					row.className = 'row ' + ( words[ i ] === WORD.get( PATROL ) ? 'patrol' : 'rest' );
+					row.textContent = words[ i ];
+					container.appendChild( row );
+
+				}
+
+			}
+
+			function placeGuard() {
+
+				// 人的模型放在原点，面向纵坐标的正方向。
+				// 本地默认朝向是 +Z，绕 X 轴转 -90° 后即面向 +Y。
+				// 俯视观察，画面里 +Y 朝上。
+				// 这页只读字，不渲染模型，只让守卫以实体数据的形式站在原点。
+
+				const guard = new YUKA.GameEntity();
+				guard.position.set( 0, 0, 0 );
+				guard.rotation.fromEuler( - Math.PI / 2, 0, 0 );
+
+				return guard;
+
+			}
+
+			function init() {
+
+				YUKA.Logger.setLevel( YUKA.Logger.LEVEL.SILENT );
+
+				placeGuard();
+
+				renderRows( collectRows() );
+
+			}
+
+			if ( document.readyState === 'loading' ) {
+
+				document.addEventListener( 'DOMContentLoaded', init );
+
+			} else {
+
+				init();
+
+			}
+
+		} )();
+
+	</script>
+
+</body>
+</html>
